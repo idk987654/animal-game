@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arm Swing</title>
+<style>
+body{margin:0;background:#777;color:#fff;font:18px system-ui,sans-serif;text-align:center}
+main{position:fixed;inset:0;display:grid;place-content:center;gap:16px;padding:24px}
+button{font:inherit;padding:14px 28px;border:0;border-radius:8px;background:#fff;color:#222}
+</style>
+</head>
+<body>
+<main>
+  <p>Push your hands down on the floor, then swing them back to move.</p>
+  <button id="go">Enter VR</button>
+  <p id="msg"></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x888888);
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 100);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.1));
+
+const mat = c => new THREE.MeshLambertMaterial({color:c});
+function box(w,h,d,c,x,y,z,parent=scene){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(c));
+  m.position.set(x,y,z); parent.add(m); return m;
+}
+box(50,0.1,50, 0x666666, 0,-0.05,0);
+scene.add(new THREE.GridHelper(50,50,0x999999,0x777777));
+for(let i=0;i<60;i++){                       // blocks so you can see yourself move
+  const a = i*2.4, r = 3 + i*0.35, h = 0.4 + (i%4)*0.5;
+  box(0.7,h,0.7, i%2 ? 0xaaaaaa : 0x555555, Math.cos(a)*r, h/2, Math.sin(a)*r);
+}
+
+const rig = new THREE.Group();
+rig.add(camera); scene.add(rig);
+
+const hands = [0,1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  box(0.09,0.04,0.1, 0xe0ac80, 0,0,0, grip);              // palm
+  for(let f=0;f<4;f++) box(0.018,0.025,0.07, 0xe0ac80, -0.033+f*0.022, 0, -0.08, grip);
+  rig.add(grip);
+  const h = {grip, last:new THREE.Vector3(), on:false, touching:false};
+  grip.addEventListener('connected', () => h.on = true);
+  grip.addEventListener('disconnected', () => h.on = false);
+  return h;
+});
+
+const R = 0.07, vel = new THREE.Vector3(), clock = new THREE.Clock();
+let drop = null;                             // how far your view is lowered (no legs)
+
+renderer.setAnimationLoop((time, frame) => {
+  const dt = Math.min(clock.getDelta(), 0.05) || 0.016;
+  const pose = frame && frame.getViewerPose(renderer.xr.getReferenceSpace());
+  if(pose){
+    if(drop === null && pose.transform.position.y > 0.5){
+      drop = pose.transform.position.y - 0.8;
+      rig.position.y = -drop;
+    }
+    const push = new THREE.Vector3(); let n = 0, lift = 0;
+    for(const h of hands){
+      if(!h.on) continue;
+      const p = h.grip.position;
+      const height = p.y + rig.position.y;
+      const touch = height <= R + (h.touching ? 0.03 : 0);
+      if(touch){
+        if(h.touching){ push.add(h.last).sub(p); n++; }
+        lift = Math.max(lift, R - height);
+      }
+      h.touching = touch; h.last.copy(p);
+    }
+    if(n){
+      push.divideScalar(n);
+      rig.position.add(push);
+      vel.copy(push).divideScalar(dt).clampLength(0,6);
+    } else {
+      vel.y -= 9.8*dt;
+      rig.position.addScaledVector(vel, dt);
+    }
+    rig.position.y += lift;
+    const ground = -(drop || 0);
+    if(rig.position.y <= ground){
+      rig.position.y = ground;
+      vel.y = Math.max(vel.y, 0);
+      if(!n) vel.multiplyScalar(Math.max(0, 1 - 6*dt));
+    }
+    rig.position.x = THREE.MathUtils.clamp(rig.position.x, -24, 24);
+    rig.position.z = THREE.MathUtils.clamp(rig.position.z, -24, 24);
+  }
+  renderer.render(scene, camera);
+});
+
+const go = document.getElementById('go'), msg = document.getElementById('msg');
+go.onclick = async () => {
+  try{
+    const session = await navigator.xr.requestSession('immersive-vr', {optionalFeatures:['local-floor']});
+    drop = null; rig.position.set(0,0,0); vel.set(0,0,0);
+    await renderer.xr.setSession(session);
+  }catch(e){
+    msg.textContent = 'Could not start VR. Open this page over https in the Meta Quest Browser.';
+  }
+};
+</script>
+</body>
+</html>
