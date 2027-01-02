@@ -1,166 +1,225 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arm Swing</title>
-<style>
-body{margin:0;background:#8fd0ff;color:#123;font:18px system-ui,sans-serif;text-align:center}
-main{position:fixed;inset:0;display:grid;place-content:center;gap:16px;padding:24px}
-button{font:inherit;padding:14px 28px;border:0;border-radius:8px;background:#fff;color:#222}
-</style>
-</head>
-<body>
-<main>
-  <p>Slam your hands down and back on the grass to launch yourself.</p>
-  <button id="go">Enter VR</button>
-  <p id="msg"></p>
-</main>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script>
-// Change these to tune the feel
-const JUMP = 2.8, SPEED = 1.8, GRAVITY = 7, SLIDE = 2.5;
-const EDGE = 36, R = 0.07;
+using UnityEngine;
+using UnityEditor;
+using System.Collections.Generic;
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8fd0ff);
-const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 600);
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setSize(innerWidth, innerHeight);
-renderer.xr.enabled = true;
-document.body.appendChild(renderer.domElement);
+public static class BuildMonsterMap {
+    static Material grass, stone, bark, leaf, fur, chest, white, black, claw, glow;
+    static Transform map;
 
-// Sunshine
-scene.add(new THREE.HemisphereLight(0xcfe9ff, 0x4a6b2a, 0.75));
-const light = new THREE.DirectionalLight(0xfff1c4, 0.8);
-light.position.set(60,150,-70); scene.add(light);
-const sun = new THREE.Mesh(new THREE.SphereGeometry(9,24,16), new THREE.MeshBasicMaterial({color:0xfff27a}));
-sun.position.copy(light.position); scene.add(sun);
+    [MenuItem("Tools/Build Monster Map")]
+    static void Build() {
+        var cam = Camera.main;
+        if (!cam) { EditorUtility.DisplayDialog("No camera", "Add your XR Origin (tagged MainCamera) first.", "OK"); return; }
+        foreach (var n in new[] { "MonsterMap", "MonsterPlayer" }) {
+            var old = GameObject.Find(n); if (old) Object.DestroyImmediate(old);
+        }
+        Random.InitState(7);
+        grass = Mat(new Color(.27f,.6f,.2f), .35f); stone = Mat(new Color(.46f,.44f,.5f), .25f, true);
+        bark = Mat(new Color(.4f,.24f,.14f), .35f); leaf = Mat(new Color(.12f,.48f,.2f), .3f);
+        fur = Mat(new Color(.27f,.24f,.25f), .15f); chest = Mat(new Color(.48f,.46f,.48f), .25f);
+        white = Mat(Color.white, 0); black = Mat(new Color(.02f,.02f,.02f), 0);
+        claw = Mat(new Color(.65f,.6f,.54f), .1f); glow = Mat(new Color(1f,.65f,.15f), .1f);
+        map = new GameObject("MonsterMap").transform;
 
-// Height of the land: rolling hills, then huge hills round the edge
-function H(x,z){
-  const rolling = 1.4*Math.sin(x*0.17)*Math.sin(z*0.15) + 0.9*Math.sin((x+z)*0.09);
-  const d = Math.max(0, Math.hypot(x,z) - 28);
-  return rolling + Math.min(d*d*0.14, 40 + 5*Math.sin(x*0.12) + 5*Math.sin(z*0.1));
+        // Ground and straight stone walls with a sharp grass edge on top (80 x 80 m)
+        Box("Ground", new Vector3(0,-.5f,0), new Vector3(80,1,80), grass);
+        for (int i = 0; i < 4; i++) {
+            var r = Quaternion.Euler(0, i * 90, 0);
+            Box("Wall", r * new Vector3(0,6,42), new Vector3(88,12,4), stone).rotation = r;
+            Box("WallTop", r * new Vector3(0,12.15f,42), new Vector3(88,.3f,4), grass).rotation = r;
+            for (int x = -34; x <= 34; x += 17) Tree(r * new Vector3(x,12.3f,42));
+            for (float x = -38; x <= 38; x += 1.6f) // spikes along the wall bases
+                Cone(map, r * new Vector3(x,0,39.4f), .35f, Random.Range(.7f,1.4f), claw, Quaternion.identity);
+        }
+        for (int i = 0; i < 900; i++) { // grass tufts
+            var p = new Vector3(Random.Range(-38f,38f), 0, Random.Range(-38f,38f));
+            if (p.magnitude > 13) Cone(map, p, .08f, Random.Range(.15f,.35f), grass, Quaternion.identity, false);
+        }
+
+        // Centre plaza and decorations
+        Box("Plaza", new Vector3(0,.02f,0), new Vector3(18,.04f,18), stone);
+        for (int i = 0; i < 8; i++) {
+            var p = Quaternion.Euler(0, i * 45 + 22.5f, 0) * new Vector3(0,0,11);
+            Box("Pillar", p + Vector3.up * 1.5f, new Vector3(.8f,3,.8f), stone);
+            Blob(map, p + Vector3.up * 3.4f, Vector3.one * .6f, glow);
+            Blob(map, p * 1.25f + Vector3.up * .3f, new Vector3(1.8f,.9f,1.5f), stone);
+        }
+
+        // Mirror booth: open front at z = 0, dark inside, invisible barrier
+        Box("Back", new Vector3(0,2,-5), new Vector3(8,4,.2f), black);
+        Box("Floor", new Vector3(0,.05f,-2.5f), new Vector3(8,.04f,5), stone);
+        foreach (int s in new[] { -1, 1 }) {
+            Box("Side", new Vector3(4*s,2,-2.5f), new Vector3(.2f,4,5), black);
+            Box("Frame", new Vector3(4*s,2,0), new Vector3(.4f,4.2f,.4f), bark);
+        }
+        Box("FrameTop", new Vector3(0,4.15f,0), new Vector3(8.4f,.3f,.4f), bark);
+        Box("Roof", new Vector3(0,4.1f,-2.5f), new Vector3(8,.1f,5), chest);
+        var barrier = new GameObject("Barrier"); barrier.transform.SetParent(map);
+        barrier.AddComponent<BoxCollider>(); barrier.transform.position = new Vector3(0,2,0);
+        barrier.transform.localScale = new Vector3(8,4,.05f);
+
+        // Hollow spawn tree with a doorway facing the plaza
+        var t = new Vector3(0,0,26);
+        for (int i = 0; i < 16; i++) {
+            var r = Quaternion.Euler(0, i * 22.5f, 0);
+            var p = t + r * new Vector3(0,0,4);
+            if (i >= 7 && i <= 9) {
+                Box("Trunk", p + Vector3.up*1.35f, new Vector3(1.7f,2.7f,.5f), bark).rotation = r;
+                Box("Trunk", p + Vector3.up*8.25f, new Vector3(1.7f,3.5f,.5f), bark).rotation = r;
+            } else Box("Trunk", p + Vector3.up*5, new Vector3(1.7f,10,.5f), bark).rotation = r;
+        }
+        var floor = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        floor.transform.SetParent(map); floor.transform.position = t + Vector3.up * 2.85f;
+        floor.transform.localScale = new Vector3(8,.15f,8);
+        Object.DestroyImmediate(floor.GetComponent<Collider>()); floor.AddComponent<MeshCollider>().convex = true;
+        floor.GetComponent<Renderer>().sharedMaterial = bark;
+        for (int i = 0; i < 12; i++) { // stairs, 25 cm rise each
+            float h = (i + 1) * .25f;
+            Box("Step", new Vector3(0, h/2, 16.25f + i*.5f), new Vector3(3,h,.5f), stone);
+        }
+        for (int i = 0; i < 9; i++)
+            Blob(map, t + new Vector3(Random.Range(-4f,4f), Random.Range(11f,14f), Random.Range(-4f,4f)),
+                 Vector3.one * Random.Range(5f,7f), leaf);
+
+        var sun = new GameObject("Sun").AddComponent<Light>(); sun.transform.SetParent(map);
+        sun.type = LightType.Directional; sun.transform.rotation = Quaternion.Euler(50,-30,0);
+        var inside = new GameObject("TreeLight").AddComponent<Light>(); inside.transform.SetParent(map);
+        inside.transform.position = t + Vector3.up * 6; inside.range = 9; inside.color = new Color(1,.8f,.5f);
+
+        Player();
+        var rig = cam.transform.root;
+        rig.SetPositionAndRotation(new Vector3(0,3.05f,27), Quaternion.Euler(0,180,0));
+        UnityEditor.SceneManagement.EditorSceneManager.MarkAllScenesDirty();
+    }
+
+    static void Player() {
+        var root = new GameObject("MonsterPlayer").transform;
+        var a = root.gameObject.AddComponent<MonsterAvatar>();
+        var refl = New("Reflection", root); a.reflection = refl.gameObject; a.mirrorZ = 0;
+        a.body = Torso(root); a.leftHand = Hand(root, 1); a.rightHand = Hand(root, -1);
+        a.leftArm = Limb(root); a.rightArm = Limb(root);
+        a.mBody = Torso(refl); a.mLeft = Hand(refl, 1); a.mRight = Hand(refl, -1);
+        a.mLeftArm = Limb(refl); a.mRightArm = Limb(refl);
+        a.mHead = Head(refl); // head only on the reflection, so it never blocks your view
+    }
+
+    static Transform Torso(Transform p) {
+        var b = New("Body", p);
+        Blob(b, new Vector3(0,-.55f,-.12f), new Vector3(.62f,.75f,.4f), fur);
+        Blob(b, new Vector3(0,-.58f,.02f), new Vector3(.4f,.58f,.2f), chest);
+        return b;
+    }
+    static Transform Head(Transform p) {
+        var h = New("Head", p);
+        Blob(h, Vector3.zero, new Vector3(.52f,.48f,.42f), fur);
+        foreach (int s in new[] { -1, 1 }) {
+            Blob(h, new Vector3(.11f*s,.09f,.17f), new Vector3(.17f,.17f,.1f), white);
+            Blob(h, new Vector3(.11f*s - .03f,.11f,.22f), new Vector3(.08f,.09f,.035f), black);
+        }
+        Blob(h, new Vector3(0,-.08f,.18f), new Vector3(.38f,.19f,.1f), black);
+        for (int i = -2; i <= 2; i++) {
+            Cone(h, new Vector3(i*.065f,-.01f,.235f), .028f, .075f, claw, Quaternion.Euler(180,0,0), false);
+            Cone(h, new Vector3(i*.06f,-.16f,.235f), .025f, .065f, claw, Quaternion.identity, false);
+        }
+        return h;
+    }
+    static Transform Hand(Transform p, int thumb) {
+        var h = New("Hand", p);
+        Blob(h, Vector3.zero, new Vector3(.17f,.12f,.19f), fur);
+        for (int i = -1; i <= 1; i++)
+            Cone(h, new Vector3(i*.05f,-.01f,.07f), .025f, .15f, claw, Quaternion.Euler(105,i*12,0), false);
+        Cone(h, new Vector3(.07f*thumb,-.02f,0), .025f, .11f, claw, Quaternion.Euler(110,60*thumb,0), false);
+        return h;
+    }
+    static Transform Limb(Transform p) {
+        var l = New("Arm", p); Blob(l, Vector3.zero, Vector3.one, fur); return l;
+    }
+    static Transform New(string n, Transform p) {
+        var t = new GameObject(n).transform; t.SetParent(p, false); return t;
+    }
+    static void Tree(Vector3 p) {
+        Box("Stem", p + Vector3.up*2, new Vector3(.8f,4,.8f), bark);
+        Blob(map, p + Vector3.up*5, new Vector3(4,3,4), leaf);
+    }
+
+    // Box with world-sized UVs so textures do not stretch
+    static Transform Box(string n, Vector3 pos, Vector3 size, Material m) {
+        var v = new List<Vector3>(); var uv = new List<Vector2>();
+        Vector3 h = size / 2;
+        for (int axis = 0; axis < 3; axis++)
+            foreach (int s in new[] { -1, 1 }) {
+                int u = (axis+1)%3, w = (axis+2)%3;
+                var q = new Vector3[4];
+                for (int i = 0; i < 4; i++) {
+                    q[i][axis] = s*h[axis];
+                    q[i][u] = (i == 1 || i == 2 ? 1 : -1) * h[u];
+                    q[i][w] = (i >= 2 ? 1 : -1) * h[w];
+                }
+                int[] order = s > 0 ? new[] {0,1,2,0,2,3} : new[] {0,2,1,0,3,2};
+                foreach (int i in order) { v.Add(q[i]); uv.Add(new Vector2(q[i][u], q[i][w]) / 3); }
+            }
+        var g = Make(n, map, v, uv, m); g.transform.position = pos;
+        g.AddComponent<BoxCollider>();
+        return g.transform;
+    }
+    static void Cone(Transform p, Vector3 pos, float r, float len, Material m, Quaternion rot, bool solid = true) {
+        var v = new List<Vector3>(); var uv = new List<Vector2>();
+        for (int i = 0; i < 5; i++) {
+            float a = i * Mathf.PI * .4f, b = (i+1) * Mathf.PI * .4f;
+            var A = new Vector3(Mathf.Cos(a)*r, 0, Mathf.Sin(a)*r);
+            var B = new Vector3(Mathf.Cos(b)*r, 0, Mathf.Sin(b)*r);
+            v.AddRange(new[] { A, Vector3.up*len, B, A, B, Vector3.zero });
+            for (int k = 0; k < 6; k++) uv.Add(new Vector2(v[v.Count-6+k].x, v[v.Count-6+k].y));
+        }
+        var g = Make("Cone", p, v, uv, m);
+        g.transform.localPosition = pos; g.transform.localRotation = rot;
+        if (solid) g.AddComponent<MeshCollider>().convex = true;
+    }
+    // Faceted low-poly lump, 1 unit across before scaling
+    static void Blob(Transform p, Vector3 pos, Vector3 scale, Material m) {
+        int rows = 7, cols = 10;
+        var pts = new Vector3[rows+1, cols];
+        for (int y = 0; y <= rows; y++)
+            for (int x = 0; x < cols; x++) {
+                float a = Mathf.PI*y/rows, b = 2*Mathf.PI*(x + y%2*.5f)/cols;
+                float j = (y == 0 || y == rows) ? .5f : .5f * Random.Range(.93f,1.07f);
+                pts[y,x] = new Vector3(Mathf.Sin(a)*Mathf.Cos(b), Mathf.Cos(a), Mathf.Sin(a)*Mathf.Sin(b)) * j;
+            }
+        var v = new List<Vector3>(); var uv = new List<Vector2>();
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < cols; x++) {
+                int n = (x+1)%cols;
+                foreach (var q in new[] { pts[y,x], pts[y,n], pts[y+1,x], pts[y,n], pts[y+1,n], pts[y+1,x] }) {
+                    v.Add(q); uv.Add(new Vector2(q.x + q.z, q.y));
+                }
+            }
+        var g = Make("Blob", p, v, uv, m);
+        g.transform.localPosition = pos; g.transform.localScale = scale;
+    }
+    static GameObject Make(string n, Transform parent, List<Vector3> v, List<Vector2> uv, Material m) {
+        var mesh = new Mesh { name = n };
+        mesh.SetVertices(v); mesh.SetUVs(0, uv);
+        var tri = new int[v.Count]; for (int i = 0; i < tri.Length; i++) tri[i] = i;
+        mesh.triangles = tri; mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        var g = new GameObject(n, typeof(MeshFilter), typeof(MeshRenderer));
+        g.transform.SetParent(parent, false);
+        g.GetComponent<MeshFilter>().sharedMesh = mesh;
+        g.GetComponent<MeshRenderer>().sharedMaterial = m;
+        return g;
+    }
+    static Material Mat(Color c, float noise, bool bricks = false) {
+        var tex = new Texture2D(64,64) { filterMode = FilterMode.Point };
+        for (int x = 0; x < 64; x++)
+            for (int y = 0; y < 64; y++) {
+                float k = 1 + Random.Range(-noise, noise);
+                if (bricks && (y%16 == 0 || (x + y/16*16) % 32 == 0)) k *= .65f;
+                tex.SetPixel(x, y, new Color(c.r*k, c.g*k, c.b*k));
+            }
+        tex.Apply();
+        var s = Shader.Find("Universal Render Pipeline/Lit");
+        if (!s || !UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline) s = Shader.Find("Standard");
+        var m = new Material(s) { mainTexture = tex, enableInstancing = true };
+        m.SetFloat("_Glossiness", 0); m.SetFloat("_Smoothness", 0);
+        return m;
+    }
 }
-
-const land = new THREE.PlaneGeometry(160,160,160,160);
-land.rotateX(-Math.PI/2);
-const pos = land.attributes.position, colors = [], c = new THREE.Color();
-for(let i=0;i<pos.count;i++){
-  pos.setY(i, H(pos.getX(i), pos.getZ(i)));
-  c.setHSL(0.28, 0.6, 0.3 + Math.random()*0.08);
-  colors.push(c.r, c.g, c.b);
-}
-land.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
-land.computeVertexNormals();
-scene.add(new THREE.Mesh(land, new THREE.MeshLambertMaterial({vertexColors:true})));
-
-// Grass tufts
-const blade = new THREE.ConeGeometry(0.04,0.22,4);
-const tufts = new THREE.InstancedMesh(blade, new THREE.MeshLambertMaterial({color:0x5fae35}), 3000);
-const dummy = new THREE.Object3D();
-for(let i=0;i<3000;i++){
-  const a = Math.random()*Math.PI*2, r = Math.sqrt(Math.random())*EDGE;
-  const x = Math.cos(a)*r, z = Math.sin(a)*r;
-  dummy.position.set(x, H(x,z)+0.08, z);
-  dummy.updateMatrix(); tufts.setMatrixAt(i, dummy.matrix);
-}
-scene.add(tufts);
-
-const rig = new THREE.Group();
-rig.add(camera); scene.add(rig);
-
-const skin = new THREE.MeshLambertMaterial({color:0xe0ac80});
-function part(w,h,d,x,z,parent){
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), skin);
-  m.position.set(x,0,z); parent.add(m);
-}
-const hands = [0,1].map(i => {
-  const grip = renderer.xr.getControllerGrip(i);
-  part(0.09,0.04,0.1, 0,0, grip);
-  for(let f=0;f<4;f++) part(0.018,0.025,0.07, -0.033+f*0.022, -0.08, grip);
-  rig.add(grip);
-  const h = {grip, last:new THREE.Vector3(), on:false, touching:false};
-  grip.addEventListener('connected', () => h.on = true);
-  grip.addEventListener('disconnected', () => { h.on = false; h.touching = false; });
-  return h;
-});
-
-const vel = new THREE.Vector3(), clock = new THREE.Clock();
-let drop = null, recent = [];
-
-renderer.setAnimationLoop((time, frame) => {
-  const dt = Math.min(clock.getDelta(), 0.05) || 0.014;
-  const pose = frame && frame.getViewerPose(renderer.xr.getReferenceSpace());
-  if(pose){
-    const head = pose.transform.position;
-    if(drop === null && head.y > 0.5){
-      drop = head.y - 0.8;
-      rig.position.y = -drop;
-    }
-    const push = new THREE.Vector3(); let n = 0, lift = 0;
-    for(const h of hands){
-      if(!h.on) continue;
-      const p = h.grip.position;
-      const gap = p.y + rig.position.y - H(p.x + rig.position.x, p.z + rig.position.z);
-      const touch = gap <= R + (h.touching ? 0.04 : 0);
-      if(touch){
-        if(h.touching){ push.add(h.last).sub(p); n++; }
-        lift = Math.max(lift, R - gap);
-      }
-      h.touching = touch; h.last.copy(p);
-    }
-    if(n){
-      push.divideScalar(n);
-      rig.position.add(push);
-      recent.push(push.clone().divideScalar(dt));
-      if(recent.length > 10) recent.shift();
-      vel.set(0,0,0);
-    } else {
-      if(recent.length){   // you just let go: launch with your strongest push
-        const best = recent.reduce((a,b) => b.length() > a.length() ? b : a);
-        vel.set(best.x*SPEED, Math.max(0, best.y*JUMP), best.z*SPEED);
-        const flat = Math.hypot(vel.x, vel.z);
-        if(flat > 11){ vel.x *= 11/flat; vel.z *= 11/flat; }
-        vel.y = Math.min(vel.y, 13);
-        recent = [];
-      }
-      vel.y -= GRAVITY*dt;
-      rig.position.addScaledVector(vel, dt);
-    }
-    rig.position.y += lift;
-
-    // Invisible limit so you can't climb over the big hills
-    let x = rig.position.x + head.x, z = rig.position.z + head.z;
-    const d = Math.hypot(x,z);
-    if(d > EDGE){
-      rig.position.x -= x - x*EDGE/d;
-      rig.position.z -= z - z*EDGE/d;
-      x *= EDGE/d; z *= EDGE/d;
-      vel.x = 0; vel.z = 0;
-    }
-    const ground = H(x,z) - (drop || 0);
-    if(rig.position.y <= ground){
-      rig.position.y = ground;
-      vel.y = Math.max(vel.y, 0);
-      const slow = Math.max(0, 1 - SLIDE*dt);
-      vel.x *= slow; vel.z *= slow;
-    }
-  }
-  renderer.render(scene, camera);
-});
-
-const go = document.getElementById('go'), msg = document.getElementById('msg');
-go.onclick = async () => {
-  try{
-    const session = await navigator.xr.requestSession('immersive-vr', {optionalFeatures:['local-floor']});
-    drop = null; recent = []; rig.position.set(0,0,0); vel.set(0,0,0);
-    await renderer.xr.setSession(session);
-  }catch(e){
-    msg.textContent = 'Could not start VR. Open this page over https in the Meta Quest Browser.';
-  }
-};
-</script>
-</body>
-</html>
