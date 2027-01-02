@@ -5,94 +5,148 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arm Swing</title>
 <style>
-body{margin:0;background:#777;color:#fff;font:18px system-ui,sans-serif;text-align:center}
+body{margin:0;background:#8fd0ff;color:#123;font:18px system-ui,sans-serif;text-align:center}
 main{position:fixed;inset:0;display:grid;place-content:center;gap:16px;padding:24px}
 button{font:inherit;padding:14px 28px;border:0;border-radius:8px;background:#fff;color:#222}
 </style>
 </head>
 <body>
 <main>
-  <p>Push your hands down on the floor, then swing them back to move.</p>
+  <p>Slam your hands down and back on the grass to launch yourself.</p>
   <button id="go">Enter VR</button>
   <p id="msg"></p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
+// Change these to tune the feel
+const JUMP = 2.8, SPEED = 1.8, GRAVITY = 7, SLIDE = 2.5;
+const EDGE = 36, R = 0.07;
+
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x888888);
-const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 100);
+scene.background = new THREE.Color(0x8fd0ff);
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 600);
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 document.body.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.1));
 
-const mat = c => new THREE.MeshLambertMaterial({color:c});
-function box(w,h,d,c,x,y,z,parent=scene){
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(c));
-  m.position.set(x,y,z); parent.add(m); return m;
+// Sunshine
+scene.add(new THREE.HemisphereLight(0xcfe9ff, 0x4a6b2a, 0.75));
+const light = new THREE.DirectionalLight(0xfff1c4, 0.8);
+light.position.set(60,150,-70); scene.add(light);
+const sun = new THREE.Mesh(new THREE.SphereGeometry(9,24,16), new THREE.MeshBasicMaterial({color:0xfff27a}));
+sun.position.copy(light.position); scene.add(sun);
+
+// Height of the land: rolling hills, then huge hills round the edge
+function H(x,z){
+  const rolling = 1.4*Math.sin(x*0.17)*Math.sin(z*0.15) + 0.9*Math.sin((x+z)*0.09);
+  const d = Math.max(0, Math.hypot(x,z) - 28);
+  return rolling + Math.min(d*d*0.14, 40 + 5*Math.sin(x*0.12) + 5*Math.sin(z*0.1));
 }
-box(50,0.1,50, 0x666666, 0,-0.05,0);
-scene.add(new THREE.GridHelper(50,50,0x999999,0x777777));
-for(let i=0;i<60;i++){                       // blocks so you can see yourself move
-  const a = i*2.4, r = 3 + i*0.35, h = 0.4 + (i%4)*0.5;
-  box(0.7,h,0.7, i%2 ? 0xaaaaaa : 0x555555, Math.cos(a)*r, h/2, Math.sin(a)*r);
+
+const land = new THREE.PlaneGeometry(160,160,160,160);
+land.rotateX(-Math.PI/2);
+const pos = land.attributes.position, colors = [], c = new THREE.Color();
+for(let i=0;i<pos.count;i++){
+  pos.setY(i, H(pos.getX(i), pos.getZ(i)));
+  c.setHSL(0.28, 0.6, 0.3 + Math.random()*0.08);
+  colors.push(c.r, c.g, c.b);
 }
+land.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+land.computeVertexNormals();
+scene.add(new THREE.Mesh(land, new THREE.MeshLambertMaterial({vertexColors:true})));
+
+// Grass tufts
+const blade = new THREE.ConeGeometry(0.04,0.22,4);
+const tufts = new THREE.InstancedMesh(blade, new THREE.MeshLambertMaterial({color:0x5fae35}), 3000);
+const dummy = new THREE.Object3D();
+for(let i=0;i<3000;i++){
+  const a = Math.random()*Math.PI*2, r = Math.sqrt(Math.random())*EDGE;
+  const x = Math.cos(a)*r, z = Math.sin(a)*r;
+  dummy.position.set(x, H(x,z)+0.08, z);
+  dummy.updateMatrix(); tufts.setMatrixAt(i, dummy.matrix);
+}
+scene.add(tufts);
 
 const rig = new THREE.Group();
 rig.add(camera); scene.add(rig);
 
+const skin = new THREE.MeshLambertMaterial({color:0xe0ac80});
+function part(w,h,d,x,z,parent){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), skin);
+  m.position.set(x,0,z); parent.add(m);
+}
 const hands = [0,1].map(i => {
   const grip = renderer.xr.getControllerGrip(i);
-  box(0.09,0.04,0.1, 0xe0ac80, 0,0,0, grip);              // palm
-  for(let f=0;f<4;f++) box(0.018,0.025,0.07, 0xe0ac80, -0.033+f*0.022, 0, -0.08, grip);
+  part(0.09,0.04,0.1, 0,0, grip);
+  for(let f=0;f<4;f++) part(0.018,0.025,0.07, -0.033+f*0.022, -0.08, grip);
   rig.add(grip);
   const h = {grip, last:new THREE.Vector3(), on:false, touching:false};
   grip.addEventListener('connected', () => h.on = true);
-  grip.addEventListener('disconnected', () => h.on = false);
+  grip.addEventListener('disconnected', () => { h.on = false; h.touching = false; });
   return h;
 });
 
-const R = 0.07, vel = new THREE.Vector3(), clock = new THREE.Clock();
-let drop = null;                             // how far your view is lowered (no legs)
+const vel = new THREE.Vector3(), clock = new THREE.Clock();
+let drop = null, recent = [];
 
 renderer.setAnimationLoop((time, frame) => {
-  const dt = Math.min(clock.getDelta(), 0.05) || 0.016;
+  const dt = Math.min(clock.getDelta(), 0.05) || 0.014;
   const pose = frame && frame.getViewerPose(renderer.xr.getReferenceSpace());
   if(pose){
-    if(drop === null && pose.transform.position.y > 0.5){
-      drop = pose.transform.position.y - 0.8;
+    const head = pose.transform.position;
+    if(drop === null && head.y > 0.5){
+      drop = head.y - 0.8;
       rig.position.y = -drop;
     }
     const push = new THREE.Vector3(); let n = 0, lift = 0;
     for(const h of hands){
       if(!h.on) continue;
       const p = h.grip.position;
-      const height = p.y + rig.position.y;
-      const touch = height <= R + (h.touching ? 0.03 : 0);
+      const gap = p.y + rig.position.y - H(p.x + rig.position.x, p.z + rig.position.z);
+      const touch = gap <= R + (h.touching ? 0.04 : 0);
       if(touch){
         if(h.touching){ push.add(h.last).sub(p); n++; }
-        lift = Math.max(lift, R - height);
+        lift = Math.max(lift, R - gap);
       }
       h.touching = touch; h.last.copy(p);
     }
     if(n){
       push.divideScalar(n);
       rig.position.add(push);
-      vel.copy(push).divideScalar(dt).clampLength(0,6);
+      recent.push(push.clone().divideScalar(dt));
+      if(recent.length > 10) recent.shift();
+      vel.set(0,0,0);
     } else {
-      vel.y -= 9.8*dt;
+      if(recent.length){   // you just let go: launch with your strongest push
+        const best = recent.reduce((a,b) => b.length() > a.length() ? b : a);
+        vel.set(best.x*SPEED, Math.max(0, best.y*JUMP), best.z*SPEED);
+        const flat = Math.hypot(vel.x, vel.z);
+        if(flat > 11){ vel.x *= 11/flat; vel.z *= 11/flat; }
+        vel.y = Math.min(vel.y, 13);
+        recent = [];
+      }
+      vel.y -= GRAVITY*dt;
       rig.position.addScaledVector(vel, dt);
     }
     rig.position.y += lift;
-    const ground = -(drop || 0);
+
+    // Invisible limit so you can't climb over the big hills
+    let x = rig.position.x + head.x, z = rig.position.z + head.z;
+    const d = Math.hypot(x,z);
+    if(d > EDGE){
+      rig.position.x -= x - x*EDGE/d;
+      rig.position.z -= z - z*EDGE/d;
+      x *= EDGE/d; z *= EDGE/d;
+      vel.x = 0; vel.z = 0;
+    }
+    const ground = H(x,z) - (drop || 0);
     if(rig.position.y <= ground){
       rig.position.y = ground;
       vel.y = Math.max(vel.y, 0);
-      if(!n) vel.multiplyScalar(Math.max(0, 1 - 6*dt));
+      const slow = Math.max(0, 1 - SLIDE*dt);
+      vel.x *= slow; vel.z *= slow;
     }
-    rig.position.x = THREE.MathUtils.clamp(rig.position.x, -24, 24);
-    rig.position.z = THREE.MathUtils.clamp(rig.position.z, -24, 24);
   }
   renderer.render(scene, camera);
 });
@@ -101,7 +155,7 @@ const go = document.getElementById('go'), msg = document.getElementById('msg');
 go.onclick = async () => {
   try{
     const session = await navigator.xr.requestSession('immersive-vr', {optionalFeatures:['local-floor']});
-    drop = null; rig.position.set(0,0,0); vel.set(0,0,0);
+    drop = null; recent = []; rig.position.set(0,0,0); vel.set(0,0,0);
     await renderer.xr.setSession(session);
   }catch(e){
     msg.textContent = 'Could not start VR. Open this page over https in the Meta Quest Browser.';
